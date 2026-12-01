@@ -29,6 +29,9 @@ square pack                          # this workspace into one .sq to share (bui
 square explode demo.sq ~/work        # a .sq workspace out as ~/work/demo
 square resources kit                 # the kits installed (--resources PATH, $SQUARE_RESOURCES)
 square show kit.terminal             # one of them: what it is, what it needs
+square modules                       # squared's modules (sq.data, ...); * the ones this workspace uses
+square use sq.data                   # use one: then `import sq.data;` (sq/build/uses.lua; build.lua stays yours)
+square use --remove sq.data          # and no longer
 echo '{"sq": 1, "command": "where", "args": {"role": "app"}}' | square call
 ```
 

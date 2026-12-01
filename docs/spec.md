@@ -105,6 +105,8 @@ the workspace, so an answer stays right on another machine.
 | `find` (`dir`) | the workspaces under a folder, exploded or `.sq`, newest first, as cards (path, form, id, title, version, template, modified); hidden folders, `build/` and a workspace's inside are not looked in, nor deeper than 4 | the folders, each `SQ-INF/manifest.json`; `.sq` files through sqcart |
 | `resources` | the templates, kits and packages that can be added, with versions | installed cartridges, through sqcart |
 | `show` (`id`) | one resource's manifest: description, version, dependencies, files | that cartridge, through sqcart |
+| `modules` (`squared`) | squared's modules: name, summary, kinds (terminal, screen); in a workspace, which it uses and which fit its kind | squared's `build/modules.json` (squared-core 1.6.0): `squared` (a version installed, or a folder), else the workspace's `squared/`, else the newest in `$PREFIX/share/squared` |
+| `use` (`names`, `remove`, `squared`) | the workspace uses these modules too (or no longer): `sq/build/uses.lua`, rewritten. An unknown module, or a screen's in a terminal program, is refused (§4) | as `modules`; `sq/build/uses.lua` |
 | `explain` (`shim`) | a dex shim's description, bytecode, spec references, its Java equivalent | dexgen's description file |
 | `add` (`id`) | adds a kit or a package (§6) | as §6 |
 | `update` (`id`) | moves the template, a kit or a package to a newer version (§6) | as §6 |
@@ -146,6 +148,16 @@ include("sq/build/template.lua")   -- the template's conventions, and every kit'
   file per kit is one file to add, replace or delete, and nothing to keep
   in step.) A kit says it writes one through the integration area
   `build.lua.fragments`, which each template declares (multi).
+- **Every template reads `app` the same way: `sq/build/app.lua`**
+  (generated, one file every template carries): the settings by name (a
+  setting no template knows is refused, so a misspelt one never does
+  nothing), `optimize` (or `optimise`), `std`, which squared, and **`uses`**,
+  squared's modules the app imports (`uses = {"sq.data"}`, then `import
+  sq.data;`), linked from the squared installed with nothing vendored.
+  **`sq/build/uses.lua`** is square's list of the same: `square use sq.data`
+  writes it, and `app.lua` adds it to `build.lua`'s `uses` (decided
+  2026-12-01: square never writes `build.lua`, so the list it keeps is a
+  file of its own, as a kit's is).
 - **sqmake's `include(path)`** runs another Lua file of the workspace in
   the same sandboxed environment and returns what it returns (sqmake 0.8).
   With it, sqmake needs no `project{...}` built in: the convention is the

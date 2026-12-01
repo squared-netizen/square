@@ -174,6 +174,57 @@ resp=$(printf '{"sq": 1, "command": "show", "args": {"id": "kit.demo", "search":
 grep -q '"version":"0.2.0"' <<< "$resp" || die "call show: $resp"
 ok "show: description, requires, files; id@version; absent refused; as a call"
 
+# modules and use: squared's build/modules.json, from --squared, the
+# workspace's own squared/, or the newest installed under $PREFIX/share/squared.
+fake_squared() {  # DIR MODULE...: a squared with build/squared.lua and these modules
+    local dir=$1; shift
+    mkdir -p "$dir/build"
+    printf -- '-- squared\n' > "$dir/build/squared.lua"
+    local list="" m
+    for m in "$@"; do
+        [ -n "$list" ] && list="$list,"
+        case $m in
+            sq.gui) list="$list{\"name\": \"$m\", \"summary\": \"widgets\", \"kinds\": [\"screen\"]}" ;;
+            *) list="$list{\"name\": \"$m\", \"summary\": \"about $m\", \"kinds\": [\"terminal\", \"screen\"]}" ;;
+        esac
+    done
+    printf '{"format": "squared-modules", "format_version": 1, "modules": [%s]}\n' "$list" > "$dir/build/modules.json"
+}
+fake_squared "$work/prefix/share/squared/1.5.0/squared" sq.data
+fake_squared "$work/prefix/share/squared/1.10.0/squared" sq.data sq.term sq.gui
+tws=$work/term
+mkdir -p "$tws/SQ-INF"
+cat > "$tws/SQ-INF/manifest.json" <<EOF
+{"format": "squared-cartridge", "format_version": 3, "kind": "workspace",
+ "id": "dev.me.term", "version": "0.1.0", "title": "term",
+ "consumers": {"square": {"made_from": {"template": "template.term.edu.cpp@0.4.0", "kits": [], "packages": []},
+                          "roles": {"app": "sq_app"}}}}
+EOF
+out=$(cd "$tws" && PREFIX=$work/prefix "$square" modules)
+grep -q 'sq.term' <<< "$out" && grep -q '^- sq.gui' <<< "$out" && grep -q '1.10.0' <<< "$out" ||
+    die "modules: the newest installed (1.10.0, not 1.5.0), sq.gui not a terminal's: $out"
+out=$(cd "$tws" && PREFIX=$work/prefix "$square" --squared 1.5.0 modules)
+grep -q 'sq.data' <<< "$out" && ! grep -q 'sq.term' <<< "$out" || die "modules --squared VERSION: $out"
+(cd "$tws" && ! PREFIX=$work/nothing "$square" modules 2> "$work/err.txt") && grep -q 'pkg install squared' "$work/err.txt" ||
+    die "modules with no squared installed"
+(cd "$work" && PREFIX=$work/prefix "$square" modules) | grep -q '^sq.data' || die "modules outside a workspace"
+ok "modules: the newest squared installed or --squared; marked for the workspace's kind; outside one too"
+
+(cd "$tws" && PREFIX=$work/prefix "$square" use sq.data sq.term) | grep -q 'uses sq.term now: import sq.term;' || die "use"
+grep -q '"sq.data",' "$tws/sq/build/uses.lua" && grep -q '"sq.term",' "$tws/sq/build/uses.lua" || die "use: uses.lua"
+(cd "$tws" && PREFIX=$work/prefix "$square" use sq.data) | grep -q 'already uses sq.data' || die "use twice"
+(cd "$tws" && PREFIX=$work/prefix "$square" modules) | grep -q '^\* sq.term' || die "modules: used marked"
+(cd "$tws" && ! PREFIX=$work/prefix "$square" use sq.gui 2> "$work/err.txt") &&
+    grep -q 'for an app with a screen' "$work/err.txt" || die "use: a screen's module in a terminal program"
+(cd "$tws" && ! PREFIX=$work/prefix "$square" use sq.nope 2> "$work/err.txt") &&
+    grep -q 'not one of squared' "$work/err.txt" || die "use: an unknown module"
+(cd "$tws" && "$square" use --remove sq.term) | grep -q 'sq/build/uses.lua: sq.data' || die "use --remove"
+fake_squared "$tws/squared" sq.data sq.time
+(cd "$tws" && PREFIX=$work/prefix "$square" use sq.time) | grep -q 'uses sq.time now' || die "use: the workspace's own squared/"
+resp=$(printf '{"sq": 1, "command": "use", "args": {"names": ["sq.time"], "remove": true, "workspace": "%s"}}' "$tws" | "$square" call)
+grep -q '"removed":\["sq.time"\]' <<< "$resp" || die "call use: $resp"
+ok "use: added once, refused when unknown or a screen's, removed; the workspace's squared/ first; as a call"
+
 # libsquare: the same calls in process (tests/test_libsquare.cpp), when built.
 if [ -n "${2:-}" ]; then
     "$2" "$ws" "$res" > "$work/lib.txt" || { cat "$work/lib.txt"; die "libsquare"; }
