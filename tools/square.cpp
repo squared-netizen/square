@@ -14,11 +14,15 @@
 //   square explode CART [DIR]         a .sq workspace out as a folder, DIR/<name>
 //   square resources [KIND]           templates, kits, packages and assets found
 //   square show ID[@VERSION]          one of them: what it is and needs
+//   square modules                    squared's modules, and which this workspace uses
+//   square use MODULE...              the workspace uses them too: import sq.data;
+//   square use --remove MODULE...     and no longer
 //   square call < REQUEST.json        one request, one response (the SDK's protocol)
 //   square describe                   what it answers
 //
 //   --workspace DIR   that workspace, rather than the one here or above
 //   --resources PATH  search PATH[:PATH...] for resources ($SQUARE_RESOURCES)
+//   --squared V|DIR   modules, use: that squared (a version installed, or a folder)
 //   --json            the answer as JSON (the call's result)
 
 #include <stdio.h>  // stderr, stdout: macros, which import std does not bring
@@ -42,6 +46,8 @@ int usage(std::FILE* out = stderr, int status = 2) {
                  "       square [--json] explode CART [DIR]\n"
                  "       square [--resources PATH] [--json] resources [KIND]\n"
                  "       square [--resources PATH] [--json] show ID[@VERSION]\n"
+                 "       square [--workspace DIR] [--squared V|DIR] [--json] modules\n"
+                 "       square [--workspace DIR] [--squared V|DIR] [--json] use [--remove] MODULE...\n"
                  "       square call < REQUEST.json\n"
                  "       square describe\n"
                  "       square --help | --version");
@@ -170,6 +176,42 @@ void say(std::string_view command, const sq::data::JsonValue& r) {
         const sq::data::JsonValue* files = r.find("files");
         std::println("  files     {}", files != nullptr ? json(*files, false) : "?");
         std::println("  path      {}", text(r.find("path")));
+    } else if (command == "modules") {
+        const sq::data::JsonValue* list = r.find("modules");
+        const bool in_workspace = r.find("workspace") != nullptr;
+        if (list != nullptr && list->array_if() != nullptr) {
+            for (const auto& m : *list->array_if()) {
+                const auto flag = [&](const char* key) {
+                    const sq::data::JsonValue* v = m.find(key);
+                    return v != nullptr && v->boolean_if() != nullptr && *v->boolean_if();
+                };
+                const std::string mark = !in_workspace ? "" : flag("used") ? "* " : flag("fits") ? "  " : "- ";
+                std::println("{}{:<16} {}", mark, text(m.find("name")), text(m.find("summary")));
+            }
+        }
+        std::println("{}squared: {}", in_workspace ? "\n* used here (square use --remove NAME), - not for a " +
+                                                         text(r.find("kind")) + " program\n"
+                                                   : "\n",
+                     text(r.find("squared")));
+    } else if (command == "use") {
+        const auto joined = [&](const char* key) {
+            std::string out;
+            const sq::data::JsonValue* v = r.find(key);
+            if (v != nullptr && v->array_if() != nullptr) {
+                for (const auto& n : *v->array_if()) out += (out.empty() ? "" : ", ") + text(&n);
+            }
+            return out;
+        };
+        if (const sq::data::JsonValue* added = r.find("added"); added != nullptr && added->array_if() != nullptr) {
+            for (const auto& n : *added->array_if()) std::println("uses {} now: import {};", text(&n), text(&n));
+        }
+        if (const std::string removed = joined("removed"); !removed.empty()) std::println("no longer uses {}", removed);
+        if (const std::string already = joined("already"); !already.empty()) std::println("already uses {}", already);
+        if (const std::string unused = joined("not_used"); !unused.empty()) {
+            std::println("{} not in sq/build/uses.lua (one build.lua's app.uses names is yours to take out)", unused);
+        }
+        const std::string all = joined("uses");
+        std::println("{}: {}", text(r.find("file")), all.empty() ? "none" : all);
     } else {
         std::println("{}", json(r, true));
     }
@@ -181,7 +223,9 @@ int main(int argc, char** argv) {
     std::vector<std::string_view> args(argv + 1, argv + argc);
     std::optional<std::string> workspace;
     std::optional<std::string> resource_path;
+    std::optional<std::string> squared;
     bool as_json = false;
+    bool remove = false;
     std::vector<std::string_view> words;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (args[i] == "--help" || args[i] == "-h" || args[i] == "help") return usage(stdout, 0);
@@ -194,6 +238,11 @@ int main(int argc, char** argv) {
         } else if (args[i] == "--workspace") {
             if (i + 1 >= args.size()) return usage();
             workspace = std::string(args[++i]);
+        } else if (args[i] == "--remove") {
+            remove = true;
+        } else if (args[i] == "--squared") {
+            if (i + 1 >= args.size()) return usage();
+            squared = std::string(args[++i]);
         } else if (args[i] == "--resources") {
             if (i + 1 >= args.size()) return usage();
             resource_path = std::string(args[++i]);
@@ -218,6 +267,8 @@ int main(int argc, char** argv) {
     sq::data::JsonValue::Object request_args;
     if (workspace) request_args.emplace("workspace", sq::data::JsonValue(*workspace));
     if (resource_path) request_args.emplace("search", sq::data::JsonValue(*resource_path));
+    if (squared) request_args.emplace("squared", sq::data::JsonValue(*squared));
+    if (remove && command != "use") return usage();
     if (command == "where" || command == "owner" || command == "show") {
         if (words.size() != 2) return usage();
         request_args.emplace(command == "where" ? "role" : command == "owner" ? "path" : "id", sq::data::JsonValue(words[1]));
@@ -228,6 +279,12 @@ int main(int argc, char** argv) {
         if (words.size() < 2 || words.size() > 3) return usage();
         request_args.emplace("cartridge", sq::data::JsonValue(words[1]));
         if (words.size() == 3) request_args.emplace("into", sq::data::JsonValue(words[2]));
+    } else if (command == "use") {
+        if (words.size() < 2) return usage();
+        sq::data::JsonValue::Array names;
+        for (std::size_t i = 1; i < words.size(); ++i) names.emplace_back(words[i]);
+        request_args.emplace("names", sq::data::JsonValue(std::move(names)));
+        if (remove) request_args.emplace("remove", sq::data::JsonValue(true));
     } else if (command == "resources" || command == "find") {
         if (words.size() > 2) return usage();
         if (words.size() == 2) request_args.emplace(command == "find" ? "dir" : "kind", sq::data::JsonValue(words[1]));

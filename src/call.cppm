@@ -17,10 +17,11 @@ import square.workspace;
 import square.resources;
 import square.survey;
 import square.cartridge;
+import square.modules;
 
 export namespace square {
 
-inline constexpr std::string_view tool_version = "0.5.2";
+inline constexpr std::string_view tool_version = "0.6.0";
 
 /// What square answers: its commands and their arguments.
 inline JsonValue describe() {
@@ -42,6 +43,10 @@ inline JsonValue describe() {
                          command("explode", "{cartridge, into?}", "a .sq workspace out as a folder, into/<name> (here by default)"),
                          command("resources", "{kind?, search?}", "the templates, kits, packages and assets on the search path"),
                          command("show", "{id, search?}", "one resource (id or id@version): what it is and needs"),
+                         command("modules", "{workspace?, squared?}",
+                                 "squared's modules (its build/modules.json): name, summary, kinds; in a workspace, which it uses"),
+                         command("use", "{names, remove?, workspace?, squared?}",
+                                 "the workspace uses these modules too (or, remove: true, no longer): sq/build/uses.lua"),
                          command("describe", "{}", "this"),
                      })},
     });
@@ -99,7 +104,27 @@ inline Answer run(std::string_view command, const JsonValue* args, const std::fi
     }
     const auto given = detail::arg(args, "workspace");
     const auto ws = open_workspace(given ? std::optional<std::filesystem::path>(*given) : std::nullopt, from);
+    if (command == "modules") {
+        // Outside a workspace too: what squared has (unless one was named).
+        if (!ws && given) return std::unexpected(ws.error());
+        return modules(ws ? std::optional<Workspace>(*ws) : std::nullopt, detail::arg(args, "squared"), from);
+    }
     if (!ws) return std::unexpected(ws.error());
+    if (command == "use") {
+        std::vector<std::string> names;
+        const JsonValue* list = args != nullptr ? args->find("names") : nullptr;
+        if (list == nullptr || list->array_if() == nullptr) {
+            return std::unexpected(Failure{"request.args", "use: args.names, a list of modules ([\"sq.data\"])"});
+        }
+        for (const auto& n : *list->array_if()) {
+            const std::string* name = n.string_if();
+            if (name == nullptr) return std::unexpected(Failure{"request.args", "use: args.names holds module names"});
+            names.push_back(*name);
+        }
+        const JsonValue* remove = args->find("remove");
+        const bool removing = remove != nullptr && remove->boolean_if() != nullptr && *remove->boolean_if();
+        return use(*ws, names, removing, detail::arg(args, "squared"), from);
+    }
     if (command == "info") return info(*ws);
     if (command == "verify") return verify(*ws);
     if (command == "roles") return roles(*ws);
@@ -120,7 +145,7 @@ inline Answer run(std::string_view command, const JsonValue* args, const std::fi
         return owner(*ws, *path, from);
     }
     JsonValue::Array known;
-    for (const char* name : {"info", "where", "owner", "verify", "roles", "find", "pack", "explode", "resources", "show", "describe"}) {
+    for (const char* name : {"info", "where", "owner", "verify", "roles", "find", "pack", "explode", "resources", "show", "modules", "use", "describe"}) {
         known.emplace_back(name);
     }
     return std::unexpected(Failure{"request.command.unknown", std::format("square answers no command {}", command),
