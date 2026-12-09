@@ -18,10 +18,11 @@ import square.resources;
 import square.survey;
 import square.cartridge;
 import square.modules;
+import square.change;
 
 export namespace square {
 
-inline constexpr std::string_view tool_version = "0.6.0";
+inline constexpr std::string_view tool_version = "0.7.0";
 
 /// What square answers: its commands and their arguments.
 inline JsonValue describe() {
@@ -47,6 +48,9 @@ inline JsonValue describe() {
                                  "squared's modules (its build/modules.json): name, summary, kinds; in a workspace, which it uses"),
                          command("use", "{names, remove?, workspace?, squared?}",
                                  "the workspace uses these modules too (or, remove: true, no longer): sq/build/uses.lua"),
+                         command("add", "{id, plan?, on_conflict?, sqpg?, workspace?}",
+                                 "a kit or package added (§6): sqpg makes it, its files are planned, then moved in as one "
+                                 "transaction; plan: true only plans; on_conflict: mine, theirs or beside (.new)"),
                          command("describe", "{}", "this"),
                      })},
     });
@@ -103,13 +107,40 @@ inline Answer run(std::string_view command, const JsonValue* args, const std::fi
         return show(detail::arg(args, "search"), *id);
     }
     const auto given = detail::arg(args, "workspace");
-    const auto ws = open_workspace(given ? std::optional<std::filesystem::path>(*given) : std::nullopt, from);
+    auto ws = open_workspace(given ? std::optional<std::filesystem::path>(*given) : std::nullopt, from);
+    // A change a crash interrupted is undone before anything else (§6), and
+    // the workspace read again as it is now.
+    if (ws && recover(ws->root)) ws = open_workspace(ws->root, from);
     if (command == "modules") {
         // Outside a workspace too: what squared has (unless one was named).
         if (!ws && given) return std::unexpected(ws.error());
         return modules(ws ? std::optional<Workspace>(*ws) : std::nullopt, detail::arg(args, "squared"), from);
     }
     if (!ws) return std::unexpected(ws.error());
+    if (command == "add") {
+        const auto id = detail::arg(args, "id");
+        if (!id) return std::unexpected(Failure{"request.args", "add: args.id, a kit's or package's id"});
+        AddOptions options;
+        const JsonValue* plan = args->find("plan");
+        options.plan_only = plan != nullptr && plan->boolean_if() != nullptr && *plan->boolean_if();
+        if (const auto on = detail::arg(args, "on_conflict")) {
+            if (*on == "mine") {
+                options.on_conflict = OnConflict::mine;
+            } else if (*on == "theirs") {
+                options.on_conflict = OnConflict::theirs;
+            } else if (*on == "beside") {
+                options.on_conflict = OnConflict::beside;
+            } else {
+                return std::unexpected(Failure{"request.args", "add: on_conflict is mine, theirs or beside"});
+            }
+        }
+        if (const auto program = detail::arg(args, "sqpg")) {
+            options.sqpg = *program;
+        } else if (const char* env = std::getenv("SQPG"); env != nullptr && *env != '\0') {
+            options.sqpg = env;
+        }
+        return add(*ws, *id, options);
+    }
     if (command == "use") {
         std::vector<std::string> names;
         const JsonValue* list = args != nullptr ? args->find("names") : nullptr;
@@ -145,7 +176,7 @@ inline Answer run(std::string_view command, const JsonValue* args, const std::fi
         return owner(*ws, *path, from);
     }
     JsonValue::Array known;
-    for (const char* name : {"info", "where", "owner", "verify", "roles", "find", "pack", "explode", "resources", "show", "modules", "use", "describe"}) {
+    for (const char* name : {"info", "where", "owner", "verify", "roles", "find", "pack", "explode", "resources", "show", "modules", "use", "add", "describe"}) {
         known.emplace_back(name);
     }
     return std::unexpected(Failure{"request.command.unknown", std::format("square answers no command {}", command),
