@@ -32,6 +32,8 @@ square show kit.terminal             # one of them: what it is, what it needs
 square modules                       # squared's modules (sq.data, ...); * the ones this workspace uses
 square use sq.data                   # use one: then `import sq.data;` (sq/build/uses.lua; build.lua stays yours)
 square use --remove sq.data          # and no longer
+square add kit.lua --plan            # what adding a kit would write (sqpg makes its files)
+square add kit.lua                   # and add it: one transaction, undone if interrupted
 echo '{"sq": 1, "command": "where", "args": {"role": "app"}}' | square call
 ```
 

@@ -21,4 +21,5 @@ export import square.resources;
 export import square.survey;
 export import square.cartridge;
 export import square.modules;
+export import square.change;
 export import square.call;

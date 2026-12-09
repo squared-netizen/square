@@ -225,6 +225,83 @@ resp=$(printf '{"sq": 1, "command": "use", "args": {"names": ["sq.time"], "remov
 grep -q '"removed":\["sq.time"\]' <<< "$resp" || die "call use: $resp"
 ok "use: added once, refused when unknown or a screen's, removed; the workspace's squared/ first; as a call"
 
+# add: a kit's files, as sqpg makes them (a stand-in here: SQPG), planned,
+# then moved in as one transaction; conflicts decided; a crash undone.
+fake=$work/fake-sqpg
+cat > "$fake" <<'SH'
+#!/bin/sh
+# show ID --json, or new NAME ... -k ID ... -o OUT --json: kit.x's files.
+if [ "$1" = show ]; then
+    case "$2" in
+        kit.bad) echo '{"integration_areas": ["app.include"]}' ;;
+        kit.*) echo '{"integration_areas": ["build.lua.fragments"]}' ;;
+        *) echo '{"parameters": [{"name": "project_name"}, {"name": "package_name"}]}' ;;
+    esac
+    exit 0
+fi
+out=; while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+mkdir -p "$out/SQ-INF" "$out/sq/build" "$out/sq_app/lua"
+printf 'return {id = "kit.x"}\n' > "$out/sq/build/kit_x.lua"
+printf 'print("x")\n' > "$out/sq_app/lua/main.lua"
+sum() { sha256sum "$1" | cut -d ' ' -f 1; }
+printf '{"sq/build/kit_x.lua": {"class": "generated", "origin": "kit.x", "sha256": "%s"},
+ "sq_app/lua/main.lua": {"class": "user", "origin": "kit.x", "sha256": "%s"}}\n' \
+    "$(sum "$out/sq/build/kit_x.lua")" "$(sum "$out/sq_app/lua/main.lua")" > "$out/SQ-INF/files.json"
+printf '{"format": "squared-cartridge", "format_version": 3, "kind": "workspace", "id": "x", "version": "0.1.0",
+ "consumers": {"square": {"made_from": {"template": "template.android.cpp@0.1.0", "kits": ["kit.x@1.2.0"]}}}}\n' \
+    > "$out/SQ-INF/manifest.json"
+SH
+chmod +x "$fake"
+aws=$work/added
+cp -r "$ws" "$aws"
+cp "$aws/SQ-INF/manifest.json" "$work/manifest.before"
+(cd "$aws" && SQPG=$fake "$square" add kit.x --plan) > "$work/plan.txt" || die "add --plan"
+grep -q 'would add kit.x@1.2.0' "$work/plan.txt" && grep -q 'new      sq_app/lua/main.lua' "$work/plan.txt" ||
+    die "add --plan: $(cat "$work/plan.txt")"
+[ ! -e "$aws/sq/build/kit_x.lua" ] && [ ! -e "$aws/.squared" ] || die "add --plan wrote something"
+(cd "$aws" && SQPG=$fake "$square" add kit.x) | grep -q 'added kit.x@1.2.0' || die "add"
+[ -f "$aws/sq/build/kit_x.lua" ] && [ -f "$aws/sq_app/lua/main.lua" ] || die "add: the files"
+"$square" --workspace "$aws" info | grep -q 'kits       kit.x@1.2.0' || die "add: made_from"
+(cd "$aws" && "$square" owner sq/build/kit_x.lua) | grep -q 'generated  from kit.x' || die "add: the table"
+! (cd "$aws" && "$square" verify || true) | grep -q 'kit_x\|lua/main' || die "add: verify reports the kit's files"
+[ ! -e "$aws/.squared" ] || die "add: .squared left behind"
+(cd "$aws" && ! SQPG=$fake "$square" add kit.x 2> "$work/err.txt") && grep -q 'has kit.x already' "$work/err.txt" ||
+    die "add twice"
+(cd "$aws" && ! SQPG=$fake "$square" add kit.bad 2> "$work/err.txt") && grep -q "changes the template's files" "$work/err.txt" ||
+    die "add: a kit changing the template's files"
+ok "add: planned, then the kit's files moved in, the manifest and the table last; twice refused"
+
+cws=$work/conflicted
+cp -r "$ws" "$cws"
+mkdir -p "$cws/sq_app/lua" && printf 'mine\n' > "$cws/sq_app/lua/main.lua"
+(cd "$cws" && ! SQPG=$fake "$square" add kit.x 2> "$work/err.txt") && grep -q '1 path(s)' "$work/err.txt" ||
+    die "add: a conflict refused"
+[ ! -e "$cws/sq/build/kit_x.lua" ] || die "add: refused, yet written"
+(cd "$cws" && SQPG=$fake "$square" add kit.x --beside) > /dev/null || die "add --beside"
+[ "$(cat "$cws/sq_app/lua/main.lua")" = mine ] && grep -q 'print' "$cws/sq_app/lua/main.lua.new" || die "add --beside: .new"
+cp -r "$ws" "$cws.2"; mkdir -p "$cws.2/sq_app/lua" && printf 'mine\n' > "$cws.2/sq_app/lua/main.lua"
+(cd "$cws.2" && SQPG=$fake "$square" add kit.x --theirs) > /dev/null || die "add --theirs"
+grep -q 'print' "$cws.2/sq_app/lua/main.lua" || die "add --theirs: replaced"
+ok "add: a conflict refused; --beside writes .new, --theirs replaces"
+
+# A crash mid-apply: a journal still applying, one file moved in over one
+# kept aside, the other not yet: the next square run undoes it.
+rws=$work/crashed
+cp -r "$ws" "$rws"
+mkdir -p "$rws/.squared/journal" "$rws/.squared/staging/t1/files" "$rws/.squared/staging/t1/backup" "$rws/.squared/lock"
+printf 'theirs\n' > "$rws/build.lua"                                # moved in
+printf 'seeded\n' > "$rws/.squared/staging/t1/backup/build.lua"     # what it held
+printf 'new\n' > "$rws/.squared/staging/t1/files/later.txt"         # not yet moved
+cat > "$rws/.squared/journal/t1.json" <<'JSON'
+{"txn": "t1", "state": "applying", "moves": [
+ {"from": ".squared/staging/t1/files/build.lua", "to": "build.lua", "backup": ".squared/staging/t1/backup/build.lua"},
+ {"from": ".squared/staging/t1/files/later.txt", "to": "later.txt", "backup": ""}]}
+JSON
+"$square" --workspace "$rws" info > /dev/null || die "recover: info"
+[ "$(cat "$rws/build.lua")" = seeded ] && [ ! -e "$rws/later.txt" ] || die "recover: not undone"
+[ ! -e "$rws/.squared/journal/t1.json" ] && [ ! -e "$rws/.squared/lock" ] || die "recover: journal or lock left"
+ok "add: an interrupted change undone by the next run, the journal and lock gone"
+
 # libsquare: the same calls in process (tests/test_libsquare.cpp), when built.
 if [ -n "${2:-}" ]; then
     "$2" "$ws" "$res" > "$work/lib.txt" || { cat "$work/lib.txt"; die "libsquare"; }

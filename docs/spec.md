@@ -248,6 +248,11 @@ declared.
 3. **Explain**: once dexgen's description file exists.
 4. **Change**: `add`, `update`, the journal. Gate: a kit added to a copy of
    sqterm, a crash forced mid-apply, and the next run rolls it back cleanly.
+   (`add`, 0.7.0: a kit or a package, its own files, as sqpg makes them;
+   conflicts refused unless `--mine`, `--theirs` or `--beside`; the journal,
+   and every run undoing one a crash left (tests/run_check.sh forces one). A
+   kit integrating beyond `build.lua.fragments` (it changes the template's
+   files) is refused for now. `update` still to come.)
 5. **Extract**: templates, then kits and packages. Gate: a template
    extracted from sqterm generates a new workspace that builds and runs.
 
