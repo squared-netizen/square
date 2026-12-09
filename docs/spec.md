@@ -250,9 +250,13 @@ declared.
    sqterm, a crash forced mid-apply, and the next run rolls it back cleanly.
    (`add`, 0.7.0: a kit or a package, its own files, as sqpg makes them;
    conflicts refused unless `--mine`, `--theirs` or `--beside`; the journal,
-   and every run undoing one a crash left (tests/run_check.sh forces one). A
-   kit integrating beyond `build.lua.fragments` (it changes the template's
-   files) is refused for now. `update` still to come.)
+   and every run undoing one a crash left (tests/run_check.sh forces one).
+   0.8.0: any kit, the template's files it changes too: sqpg makes the
+   workspace as it is and with the kit, and what differs is the plan; a
+   file the workspace has as it was made is updated, one edited here is a
+   conflict; sqpg's own record in the manifest is taken as it made it.
+   Added to a terminal workspace, kit.termux leaves it as `sqpg new` with
+   it makes it. `update` still to come.)
 5. **Extract**: templates, then kits and packages. Gate: a template
    extracted from sqterm generates a new workspace that builds and runs.
 

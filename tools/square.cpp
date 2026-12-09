@@ -17,7 +17,8 @@
 //   square modules                    squared's modules, and which this workspace uses
 //   square use MODULE...              the workspace uses them too: import sq.data;
 //   square use --remove MODULE...     and no longer
-//   square add ID [--plan]            a kit or package added: its files, as sqpg makes them
+//   square add ID [--plan]            a kit or package added: its files, and the template's it
+//                                     changes, as sqpg makes them
 //     [--mine|--theirs|--beside]      a path it has already with other bytes: kept, replaced,
 //                                     or theirs written beside as .new (else refused)
 //   square call < REQUEST.json        one request, one response (the SDK's protocol)
@@ -226,6 +227,7 @@ void say(std::string_view command, const sq::data::JsonValue& r) {
         const bool done = applied != nullptr && applied->boolean_if() != nullptr && *applied->boolean_if();
         std::println("{} {}", done ? "added" : "would add", text(r.find("id")));
         each("add", "new");
+        each("update", "update");
         each("same", "same");
         each("conflicts", "conflict");
     } else {

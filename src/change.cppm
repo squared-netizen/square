@@ -4,13 +4,14 @@
 // phase 4), in three steps, nothing written until the third:
 //
 // 1. Plan. squared-pg's engine writes the files (instantiation and
-//    parameters exist once, there): sqpg makes the workspace again, with
-//    its template, its kits and the one added, under
-//    .squared/staging/<txn>/made; the added one's files (their origin, in
-//    its SQ-INF/files.json) are the plan. A path the workspace has already
-//    with other bytes is a conflict. A kit that changes the template's
-//    files (an integration area besides build.lua.fragments) is refused:
-//    only its own files are taken.
+//    parameters exist once, there): sqpg makes the workspace twice, outside
+//    it, as it is (its template and kits) and with the one added. A path
+//    the second has that the first has not, or has with other bytes, is in
+//    the plan: the added one's own files, and the template's files it
+//    changes (an integration area: app.include, the README's kits). One the
+//    workspace has not is new; one it has as the second has it, the same;
+//    one it has as it was made (its sha256 in SQ-INF/files.json, or as the
+//    first has it), an update; any other, edited here, a conflict.
 // 2. Decide. A conflict is refused unless the call says what to do with
 //    every one: keep mine, take theirs, or write theirs beside as .new.
 // 3. Apply, as a transaction. The plan is recorded in
@@ -185,29 +186,7 @@ inline Answer add(const Workspace& ws, std::string_view id, const AddOptions& op
         }
     }
 
-    // What it changes: a kit integrating beyond its own build fragment
-    // changes the template's files, which this does not do yet.
-    if (kit) {
-        const auto [shown, text] = detail::run_program(options.sqpg + " show " + shell_quoted(id) + " --json");
-        const auto described = sq::data::parse_json(text);
-        if (shown != 0 || !described) {
-            return std::unexpected(Failure{"add.unknown", std::format("sqpg knows no {}: {}", id, text)});
-        }
-        if (const JsonValue* areas = described.value.find("integration_areas");
-            areas != nullptr && areas->array_if() != nullptr) {
-            for (const auto& a : *areas->array_if()) {
-                if (const std::string area = detail::text_of(&a); area != "build.lua.fragments") {
-                    return std::unexpected(Failure{
-                        "add.integration.unsupported",
-                        std::format("{} changes the template's files ({}): square adds only a kit's own files yet; "
-                                    "make the workspace again with it (sqpg new -k {})",
-                                    id, area, id)});
-                }
-            }
-        }
-    }
-
-    // 1. Plan: the workspace made again, with it, in the staging folder.
+    // 1. Plan: the workspace made again, as it is and with it.
     const std::string txn = std::format("{:x}", std::chrono::system_clock::now().time_since_epoch().count());
     // sqpg makes it outside the workspace (it makes no workspace inside
     // one); what is taken is copied into the staging folder, beside the
@@ -215,11 +194,13 @@ inline Answer add(const Workspace& ws, std::string_view id, const AddOptions& op
     const fs::path staging = ws.root / ".squared" / "staging" / txn;
     std::error_code ec;
     const fs::path regen = fs::temp_directory_path(ec) / ("square-add-" + txn);
+    const fs::path before = fs::temp_directory_path(ec) / ("square-add-" + txn + "-before");
     fs::create_directories(staging, ec);
     const auto cleanup = [&] {
         std::error_code ignored;
         fs::remove_all(staging, ignored);
         fs::remove_all(regen, ignored);
+        fs::remove_all(before, ignored);
         for (const fs::path& dir : {ws.root / ".squared" / "staging", ws.root / ".squared" / "journal", ws.root / ".squared"}) {
             fs::remove(dir, ignored);  // only when empty
         }
@@ -232,7 +213,7 @@ inline Answer add(const Workspace& ws, std::string_view id, const AddOptions& op
     std::string args = "new " + shell_quoted(name) + " -t " + shell_quoted(detail::id_of(template_ref));
     for (const auto& k : kits) args += " -k " + shell_quoted(detail::id_of(k));
     for (const auto& p : packages) args += " --package " + shell_quoted(detail::id_of(p));
-    args += kit ? " -k " + shell_quoted(id) : " --package " + shell_quoted(id);
+    const std::string added = kit ? " -k " + shell_quoted(id) : " --package " + shell_quoted(id);
     // The template's own parameters, as they were (sqpg's derived ones left out).
     if (const auto [shown, text] = detail::run_program(options.sqpg + " show " + shell_quoted(detail::id_of(template_ref)) + " --json");
         shown == 0) {
@@ -248,7 +229,9 @@ inline Answer add(const Workspace& ws, std::string_view id, const AddOptions& op
             }
         }
     }
-    args += " -o " + shell_quoted(regen.string()) + " --json";
+    // As it is (what the added one changes is what differs from it), then with it.
+    const std::string as_is = args + " -o " + shell_quoted(before.string()) + " --json";
+    args += added + " -o " + shell_quoted(regen.string()) + " --json";
     if (const auto [made_status, out] = detail::run_program(options.sqpg + " " + args); made_status != 0) {
         cleanup();
         // sqpg's own words, when it answered in JSON.
@@ -263,6 +246,12 @@ inline Answer add(const Workspace& ws, std::string_view id, const AddOptions& op
         return std::unexpected(Failure{"add.generate", std::format("sqpg could not make it with {}: {}", id, why),
                                        JsonValue(JsonValue::Object{{"ran", JsonValue("sqpg " + args)}})});
     }
+    // Made as it is: when sqpg cannot (a template or kit it no longer has),
+    // only the added one's own files are taken.
+    const auto [as_is_status, as_is_out] = detail::run_program(options.sqpg + " " + as_is);
+    const auto before_text = as_is_status == 0 ? detail::read_text(before / "SQ-INF" / "files.json") : std::nullopt;
+    const auto before_files = before_text ? sq::data::parse_json(*before_text) : sq::data::JsonParseResult{};
+    const JsonValue::Object* was = before_files ? before_files.value.object_if() : nullptr;
     const auto made_files_text = detail::read_text(regen / "SQ-INF" / "files.json");
     const auto made_files = made_files_text ? sq::data::parse_json(*made_files_text) : sq::data::JsonParseResult{};
     const auto made_manifest_text = detail::read_text(regen / "SQ-INF" / "manifest.json");
@@ -283,15 +272,29 @@ inline Answer add(const Workspace& ws, std::string_view id, const AddOptions& op
         }
     }
 
-    JsonValue::Array adds, same, conflicts;
+    JsonValue::Array adds, same, updates, conflicts;
     std::vector<std::pair<std::string, JsonValue>> entries;  // the table's new rows
+    const JsonValue::Object* recorded = ws.files.object_if();
+    const auto sha_in = [](const JsonValue::Object* table, const std::string& path) {
+        if (table == nullptr) return std::string();
+        const auto row = table->find(path);
+        return row != table->end() ? detail::text_of(row->second.find("sha256")) : std::string();
+    };
     for (const auto& [path, entry] : *made_files.value.object_if()) {
-        if (detail::text_of(entry.find("origin")) != id) continue;
+        const std::string theirs = detail::text_of(entry.find("sha256"));
+        const std::string first = sha_in(was, path);
+        // Not the added one's, and as the workspace made without it has it:
+        // not this change's (or, unmade, only the added one's own are taken).
+        if (detail::text_of(entry.find("origin")) != id && (was == nullptr || (!first.empty() && first == theirs))) {
+            continue;
+        }
         const fs::path here = ws.root / path;
         if (!fs::exists(here, ec)) {
             adds.emplace_back(path);
-        } else if (detail::file_sha256(here) == detail::file_sha256(regen / path)) {
+        } else if (const auto mine = detail::file_sha256(here); mine == detail::file_sha256(regen / path)) {
             same.emplace_back(path);
+        } else if (mine == sha_in(recorded, path) || (!first.empty() && mine == first)) {
+            updates.emplace_back(path);  // as it was made: not edited here
         } else {
             conflicts.emplace_back(path);
         }
@@ -299,6 +302,7 @@ inline Answer add(const Workspace& ws, std::string_view id, const AddOptions& op
     }
     JsonValue plan(JsonValue::Object{{"id", JsonValue(ref)},
                                      {"add", JsonValue(adds)},
+                                     {"update", JsonValue(updates)},
                                      {"same", JsonValue(same)},
                                      {"conflicts", JsonValue(conflicts)}});
     if (options.plan_only) {
@@ -363,6 +367,15 @@ inline Answer add(const Workspace& ws, std::string_view id, const AddOptions& op
                 }
                 refs->array_if()->emplace_back(ref);
             }
+        }
+    }
+    // sqpg's own record (its parameters, derived ones such as kit_list) as it made it.
+    if (const JsonValue* made_pg = made_manifest.value.find("consumers") != nullptr
+                                       ? made_manifest.value.find("consumers")->find("squared_pg")
+                                       : nullptr;
+        made_pg != nullptr) {
+        if (JsonValue* consumers = manifest.find("consumers"); consumers != nullptr && consumers->object_if() != nullptr) {
+            consumers->object_if()->insert_or_assign("squared_pg", *made_pg);
         }
     }
     if (!detail::write_file(staging / "SQ-INF" / "manifest.json", detail::write_text_json(manifest)) ||
