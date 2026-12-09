@@ -225,51 +225,70 @@ resp=$(printf '{"sq": 1, "command": "use", "args": {"names": ["sq.time"], "remov
 grep -q '"removed":\["sq.time"\]' <<< "$resp" || die "call use: $resp"
 ok "use: added once, refused when unknown or a screen's, removed; the workspace's squared/ first; as a call"
 
-# add: a kit's files, as sqpg makes them (a stand-in here: SQPG), planned,
-# then moved in as one transaction; conflicts decided; a crash undone.
+# add: a kit's files, and the template's it changes, as sqpg makes them (a
+# stand-in here: SQPG), planned, then moved in as one transaction;
+# conflicts decided; a crash undone.
 fake=$work/fake-sqpg
 cat > "$fake" <<'SH'
 #!/bin/sh
-# show ID --json, or new NAME ... -k ID ... -o OUT --json: kit.x's files.
+# show ID --json, or new NAME ... [-k kit.x] ... -o OUT --json: the
+# template's files (build.lua, mk/gen.mk), and with kit.x its own and a line
+# in build.lua (what an integration area changes). kit.none: none.
 if [ "$1" = show ]; then
-    case "$2" in
-        kit.bad) echo '{"integration_areas": ["app.include"]}' ;;
-        kit.*) echo '{"integration_areas": ["build.lua.fragments"]}' ;;
-        *) echo '{"parameters": [{"name": "project_name"}, {"name": "package_name"}]}' ;;
-    esac
+    echo '{"parameters": [{"name": "project_name"}, {"name": "package_name"}]}'
     exit 0
 fi
-out=; while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
-mkdir -p "$out/SQ-INF" "$out/sq/build" "$out/sq_app/lua"
-printf 'return {id = "kit.x"}\n' > "$out/sq/build/kit_x.lua"
-printf 'print("x")\n' > "$out/sq_app/lua/main.lua"
+out=; kits=; while [ $# -gt 0 ]; do
+    [ "$1" = -o ] && out=$2
+    [ "$1" = -k ] && kits="$kits $2"
+    shift
+done
+case "$kits" in *kit.none*) echo '{"ok": false, "error": {"message": "no kit kit.none"}}'; exit 1 ;; esac
+mkdir -p "$out/SQ-INF" "$out/mk"
 sum() { sha256sum "$1" | cut -d ' ' -f 1; }
-printf '{"sq/build/kit_x.lua": {"class": "generated", "origin": "kit.x", "sha256": "%s"},
- "sq_app/lua/main.lua": {"class": "user", "origin": "kit.x", "sha256": "%s"}}\n' \
-    "$(sum "$out/sq/build/kit_x.lua")" "$(sum "$out/sq_app/lua/main.lua")" > "$out/SQ-INF/files.json"
+printf 'generated\n' > "$out/mk/gen.mk"
+printf 'seeded\n' > "$out/build.lua"
+rows='"mk/gen.mk": {"class": "generated", "origin": "template.android.cpp", "sha256": "'$(sum "$out/mk/gen.mk")'"}'
+refs=
+case "$kits" in *kit.x*)
+    mkdir -p "$out/sq/build" "$out/sq_app/lua"
+    printf 'require "kit_x"\n' >> "$out/build.lua"
+    printf 'return {id = "kit.x"}\n' > "$out/sq/build/kit_x.lua"
+    printf 'print("x")\n' > "$out/sq_app/lua/main.lua"
+    rows="$rows"', "sq/build/kit_x.lua": {"class": "generated", "origin": "kit.x", "sha256": "'$(sum "$out/sq/build/kit_x.lua")'"},
+ "sq_app/lua/main.lua": {"class": "user", "origin": "kit.x", "sha256": "'$(sum "$out/sq_app/lua/main.lua")'"}'
+    refs='"kit.x@1.2.0"' ;;
+esac
+rows="$rows"', "build.lua": {"class": "seeded", "origin": "template.android.cpp", "sha256": "'$(sum "$out/build.lua")'"}'
+printf '{%s}\n' "$rows" > "$out/SQ-INF/files.json"
 printf '{"format": "squared-cartridge", "format_version": 3, "kind": "workspace", "id": "x", "version": "0.1.0",
- "consumers": {"square": {"made_from": {"template": "template.android.cpp@0.1.0", "kits": ["kit.x@1.2.0"]}}}}\n' \
+ "consumers": {"square": {"made_from": {"template": "template.android.cpp@0.1.0", "kits": [%s]}}}}\n' "$refs" \
     > "$out/SQ-INF/manifest.json"
 SH
 chmod +x "$fake"
+# The workspace as it was made again (verify, above, edited and removed).
+printf 'seeded\n' > "$ws/build.lua"; printf 'generated\n' > "$ws/mk/gen.mk"
 aws=$work/added
 cp -r "$ws" "$aws"
 cp "$aws/SQ-INF/manifest.json" "$work/manifest.before"
 (cd "$aws" && SQPG=$fake "$square" add kit.x --plan) > "$work/plan.txt" || die "add --plan"
-grep -q 'would add kit.x@1.2.0' "$work/plan.txt" && grep -q 'new      sq_app/lua/main.lua' "$work/plan.txt" ||
+grep -q 'would add kit.x@1.2.0' "$work/plan.txt" && grep -q 'new      sq_app/lua/main.lua' "$work/plan.txt" &&
+    grep -q 'update   build.lua' "$work/plan.txt" && ! grep -q 'gen.mk' "$work/plan.txt" ||
     die "add --plan: $(cat "$work/plan.txt")"
 [ ! -e "$aws/sq/build/kit_x.lua" ] && [ ! -e "$aws/.squared" ] || die "add --plan wrote something"
 (cd "$aws" && SQPG=$fake "$square" add kit.x) | grep -q 'added kit.x@1.2.0' || die "add"
 [ -f "$aws/sq/build/kit_x.lua" ] && [ -f "$aws/sq_app/lua/main.lua" ] || die "add: the files"
+grep -q 'require "kit_x"' "$aws/build.lua" || die "add: the template's file it changes, updated"
 "$square" --workspace "$aws" info | grep -q 'kits       kit.x@1.2.0' || die "add: made_from"
 (cd "$aws" && "$square" owner sq/build/kit_x.lua) | grep -q 'generated  from kit.x' || die "add: the table"
-! (cd "$aws" && "$square" verify || true) | grep -q 'kit_x\|lua/main' || die "add: verify reports the kit's files"
+! (cd "$aws" && "$square" verify || true) | grep -q 'kit_x\|lua/main\|build.lua' ||
+    die "add: verify reports the files it wrote"
 [ ! -e "$aws/.squared" ] || die "add: .squared left behind"
 (cd "$aws" && ! SQPG=$fake "$square" add kit.x 2> "$work/err.txt") && grep -q 'has kit.x already' "$work/err.txt" ||
     die "add twice"
-(cd "$aws" && ! SQPG=$fake "$square" add kit.bad 2> "$work/err.txt") && grep -q "changes the template's files" "$work/err.txt" ||
-    die "add: a kit changing the template's files"
-ok "add: planned, then the kit's files moved in, the manifest and the table last; twice refused"
+(cd "$aws" && ! SQPG=$fake "$square" add kit.none 2> "$work/err.txt") && grep -q 'no kit kit.none' "$work/err.txt" ||
+    die "add: a kit sqpg has not"
+ok "add: planned, then the kit's files and the template's it changes moved in, the manifest and the table last; twice refused"
 
 cws=$work/conflicted
 cp -r "$ws" "$cws"
@@ -282,7 +301,15 @@ mkdir -p "$cws/sq_app/lua" && printf 'mine\n' > "$cws/sq_app/lua/main.lua"
 cp -r "$ws" "$cws.2"; mkdir -p "$cws.2/sq_app/lua" && printf 'mine\n' > "$cws.2/sq_app/lua/main.lua"
 (cd "$cws.2" && SQPG=$fake "$square" add kit.x --theirs) > /dev/null || die "add --theirs"
 grep -q 'print' "$cws.2/sq_app/lua/main.lua" || die "add --theirs: replaced"
-ok "add: a conflict refused; --beside writes .new, --theirs replaces"
+# A template file it changes, edited here: a conflict; --mine keeps it, and its row.
+ews=$work/edited
+cp -r "$ws" "$ews"; printf 'my build\n' > "$ews/build.lua"
+(cd "$ews" && ! SQPG=$fake "$square" add kit.x 2> "$work/err.txt") && grep -q '1 path(s)' "$work/err.txt" ||
+    die "add: an edited template file refused"
+(cd "$ews" && SQPG=$fake "$square" add kit.x --mine) > /dev/null || die "add --mine"
+[ "$(cat "$ews/build.lua")" = "my build" ] && [ -f "$ews/sq/build/kit_x.lua" ] || die "add --mine: kept, the rest added"
+(cd "$ews" && "$square" verify || true) | grep -q 'build.lua' || die "add --mine: its row as it was made"
+ok "add: a conflict refused; --beside writes .new, --theirs replaces, --mine keeps an edited template file"
 
 # A crash mid-apply: a journal still applying, one file moved in over one
 # kept aside, the other not yet: the next square run undoes it.

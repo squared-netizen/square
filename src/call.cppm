@@ -22,7 +22,7 @@ import square.change;
 
 export namespace square {
 
-inline constexpr std::string_view tool_version = "0.7.0";
+inline constexpr std::string_view tool_version = "0.8.0";
 
 /// What square answers: its commands and their arguments.
 inline JsonValue describe() {
