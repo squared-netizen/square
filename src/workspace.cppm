@@ -73,6 +73,52 @@ inline std::optional<sq::cart::Manifest> workspace_manifest(const std::filesyste
     return std::move(*manifest);
 }
 
+/// The folders a workspace holds: consumers.square.holds, each relative to
+/// it (docs/spec.md §2.4). Held workspaces are listed by the one that holds
+/// them, never found by searching, and are one level deep.
+inline std::vector<std::string> holds_of(const JsonValue& manifest) {
+    std::vector<std::string> out;
+    const JsonValue* square = square_section(manifest);
+    const JsonValue* holds = square != nullptr ? square->find("holds") : nullptr;
+    if (holds == nullptr || holds->array_if() == nullptr) return out;
+    for (const JsonValue& entry : *holds->array_if()) {
+        if (const std::string* s = entry.string_if()) out.push_back(*s);
+    }
+    return out;
+}
+
+/// Why `rel` cannot be a held folder of a workspace: empty, absolute, or
+/// leaving it (".."); "" when it can.
+inline std::string held_path_problem(std::string_view rel) {
+    if (rel.empty()) return "an empty path";
+    const std::filesystem::path p(rel);
+    if (p.is_absolute()) return "an absolute path; holds are relative to the workspace";
+    for (const auto& part : p.lexically_normal()) {
+        if (part == "..") return "a path outside the workspace";
+    }
+    if (p.lexically_normal() == ".") return "the workspace itself";
+    return {};
+}
+
+/// The workspace that holds `root`: the nearest workspace above it whose
+/// holds lists it, or nothing.
+inline std::optional<std::filesystem::path> held_by(const std::filesystem::path& root) {
+    for (std::filesystem::path here = root.parent_path(); !here.empty(); here = here.parent_path()) {
+        if (const auto manifest = workspace_manifest(here)) {
+            const JsonValue parsed = sq::data::parse_json(manifest->json).value;
+            for (const std::string& rel : holds_of(parsed)) {
+                if (held_path_problem(rel).empty() &&
+                    (here / rel).lexically_normal() == root.lexically_normal()) {
+                    return here;
+                }
+            }
+            return std::nullopt;  // the nearest workspace above does not hold it
+        }
+        if (here == here.root_path() || here.parent_path() == here) break;
+    }
+    return std::nullopt;
+}
+
 }  // namespace detail
 
 /// The workspace: `given` when there is one (--workspace, args.workspace),
@@ -130,8 +176,23 @@ inline Answer info(const Workspace& ws) {
     const JsonValue* made_from = square != nullptr ? square->find("made_from") : nullptr;
     const JsonValue* roles = square != nullptr ? square->find("roles") : nullptr;
     const JsonValue::Object* files = ws.files.object_if();
+    // What it holds (§2.4), each found or not, and what holds it.
+    JsonValue::Array holds;
+    for (const std::string& rel : detail::holds_of(ws.manifest)) {
+        const bool usable = detail::held_path_problem(rel).empty();
+        const auto held = usable ? detail::workspace_manifest(ws.root / rel) : std::nullopt;
+        holds.emplace_back(JsonValue::Object{
+            {"path", JsonValue(rel)},
+            {"found", JsonValue(held.has_value())},
+            {"title", JsonValue(held ? detail::text_of(sq::data::parse_json(held->json).value.find("title"))
+                                     : std::string())},
+        });
+    }
+    const auto holder = detail::held_by(ws.root);
     return JsonValue(JsonValue::Object{
         {"workspace", JsonValue(ws.root.string())},
+        {"holds", JsonValue(std::move(holds))},
+        {"inside", holder ? JsonValue(holder->string()) : JsonValue(nullptr)},
         {"id", JsonValue(detail::text_of(ws.manifest.find("id")))},
         {"title", JsonValue(detail::text_of(ws.manifest.find("title")))},
         {"version", JsonValue(detail::text_of(ws.manifest.find("version")))},

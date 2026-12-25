@@ -107,6 +107,44 @@ grep -q 'could not read .*broken.sq' "$work/err.txt" || die "find: a broken .sq 
 ! "$square" find "$work/none" 2> /dev/null || die "find: not a folder"
 ok "find: newest first; hidden, too deep and nested left out; a broken .sq reported"
 
+# Held workspaces (§2.4): listed in the holder's consumers.square.holds,
+# never searched for; each card after its holder's, with "inside"; one
+# level deep; a listed folder that is not a workspace reported.
+held_manifest() {  # FOLDER ID HOLDS-JSON
+    mkdir -p "$1/SQ-INF"
+    cat > "$1/SQ-INF/manifest.json" <<EOF
+{"format": "squared-cartridge", "format_version": 3, "kind": "workspace",
+ "id": "$2", "version": "0.1.0", "title": "${2##*.}",
+ "consumers": {"square": {"made_from": {"template": "template.android.cpp@0.1.0"},
+   "roles": {"app": "sq_app"}, "holds": $3}}}
+EOF
+}
+mkdir -p "$work/held"
+held_manifest "$work/held/game" dev.me.game '["player", "editor", "gone", "../escape"]'
+held_manifest "$work/held/game/player" dev.me.player '[]'
+held_manifest "$work/held/game/editor" dev.me.editor '["deeper"]'
+held_manifest "$work/held/game/editor/deeper" dev.me.deeper '[]'
+held_manifest "$work/held/game/unlisted" dev.me.unlisted '[]'
+out=$("$square" find "$work/held" 2> "$work/err.txt")
+[ "$(sed -n 1p <<< "$out" | grep -c 'dev.me.game ')" = 1 ] || die "find held: the holder first: $out"
+[ "$(sed -n 2p <<< "$out" | grep -c '^  exploded  *dev.me.player .*game/player$')" = 1 ] ||
+    die "find held: player indented after its holder: $out"
+[ "$(sed -n 3p <<< "$out" | grep -c '^  exploded  *dev.me.editor ')" = 1 ] || die "find held: editor, as listed: $out"
+! grep -q 'dev.me.unlisted' <<< "$out" || die "find held: an unlisted workspace was searched for: $out"
+! grep -q 'dev.me.deeper' <<< "$out" || die "find held: two levels deep shown: $out"
+grep -q 'game/gone: held by game but not a workspace' "$work/err.txt" || die "find held: a missing folder not reported"
+grep -q 'holds "../escape": a path outside the workspace' "$work/err.txt" || die "find held: .. not refused"
+grep -q 'editor: holds workspaces of its own' "$work/err.txt" || die "find held: one level deep not reported"
+"$square" --json find "$work/held" 2> /dev/null | grep -q '"inside": "'"$(realpath "$work/held/game")"'"' ||
+    die "find held --json: inside"
+out=$("$square" --workspace "$work/held/game" info)
+grep -q '  holds      player$' <<< "$out" && grep -q '  holds      gone  (not a workspace)' <<< "$out" ||
+    die "info: holds: $out"
+(cd "$work/held/game/player" && "$square" info) | grep -q "  inside     $(realpath "$work/held/game")" ||
+    die "info: inside, from the held workspace's own folder"
+! "$square" --workspace "$work/held/game/unlisted" info | grep -q 'inside' || die "info: unlisted is inside nothing"
+ok "held workspaces: listed, not searched; after their holder, one level; info's holds and inside"
+
 # pack and explode, through sqdrive: build/ and .git/ left out; a .sq found
 # by find; exploded back into a folder of its own, the same files.
 mkdir -p "$ws/build" "$ws/.git"

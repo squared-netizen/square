@@ -95,6 +95,16 @@ void say(std::string_view command, const sq::data::JsonValue& r) {
         if (const sq::data::JsonValue* roles = r.find("roles"); roles != nullptr && roles->object_if() != nullptr) {
             for (const auto& [role, path] : *roles->object_if()) std::println("  {:<10} {}", role, text(&path));
         }
+        if (const sq::data::JsonValue* holds = r.find("holds"); holds != nullptr && holds->array_if() != nullptr) {
+            for (const auto& h : *holds->array_if()) {
+                const sq::data::JsonValue* found = h.find("found");
+                const bool there = found != nullptr && found->boolean_if() != nullptr && *found->boolean_if();
+                std::println("  holds      {}{}", text(h.find("path")), there ? "" : "  (not a workspace)");
+            }
+        }
+        if (const std::string inside = text(r.find("inside")); !inside.empty()) {
+            std::println("  inside     {}", inside);
+        }
     } else if (command == "verify") {
         const sq::data::JsonValue* findings = r.find("findings");
         const auto* list = findings != nullptr ? findings->array_if() : nullptr;
@@ -143,8 +153,10 @@ void say(std::string_view command, const sq::data::JsonValue& r) {
             std::println("no workspaces under {}", text(r.find("folder")));
         } else {
             for (const auto& w : *list->array_if()) {
-                std::println("{:<10} {:<24} {:<9} {}", text(w.find("form")), text(w.find("id")), text(w.find("version")),
-                             text(w.find("path")));
+                // A held workspace (§2.4) is indented under the one holding it.
+                const bool held = !text(w.find("inside")).empty();
+                std::println("{}{:<10} {:<24} {:<9} {}", held ? "  " : "", text(w.find("form")), text(w.find("id")),
+                             text(w.find("version")), text(w.find("path")));
             }
         }
         if (const sq::data::JsonValue* problems = r.find("problems"); problems != nullptr && problems->array_if() != nullptr) {
