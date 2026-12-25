@@ -280,7 +280,8 @@ declared.
    file the workspace has as it was made is updated, one edited here is a
    conflict; sqpg's own record in the manifest is taken as it made it.
    Added to a terminal workspace, kit.termux leaves it as `sqpg new` with
-   it makes it. `update` still to come.)
+   it makes it. 0.9.0: the workspaces a workspace holds (§2.4), for find
+   and info. `update` still to come.)
 5. **Extract**: templates, then kits and packages. Gate: a template
    extracted from sqterm generates a new workspace that builds and runs.
 
