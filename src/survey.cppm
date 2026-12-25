@@ -6,7 +6,9 @@
 //
 //   find DIR     every workspace under DIR: exploded (a folder holding
 //                SQ-INF/manifest.json of kind workspace) or compressed (a .sq
-//                whose manifest is of kind workspace); newest first
+//                whose manifest is of kind workspace); newest first, each
+//                followed by the workspaces it holds (consumers.square.holds,
+//                one level deep), their cards saying "inside"
 //   roles        each of the workspace's roles: its path, whether it is
 //                there, and the files under it, each with its class from the
 //                provenance table (a path it does not list is the
@@ -82,13 +84,45 @@ inline Answer find(const std::filesystem::path& dir) {
     struct Found {
         std::int64_t modified;
         JsonValue card;
+        std::vector<JsonValue> held;  ///< the cards of what it holds, as listed
     };
     std::vector<Found> found;
     JsonValue::Array problems;
+    const auto problem = [&](const std::filesystem::path& path, std::string message) {
+        problems.emplace_back(JsonValue::Object{{"path", JsonValue(path.string())}, {"message", JsonValue(std::move(message))}});
+    };
+    // The workspaces `dir_here` holds (§2.4): read from its list, never
+    // searched for; one level deep, so a held one's own list is a problem.
+    const auto held_cards = [&](const std::filesystem::path& dir_here, const JsonValue& manifest) {
+        std::vector<JsonValue> cards;
+        for (const std::string& rel : detail::holds_of(manifest)) {
+            if (const std::string why = detail::held_path_problem(rel); !why.empty()) {
+                problem(dir_here, std::format("holds {:?}: {}", rel, why));
+                continue;
+            }
+            const std::filesystem::path at = (dir_here / rel).lexically_normal();
+            const auto held = detail::workspace_manifest(at);
+            if (!held) {
+                problem(at, std::format("held by {} but not a workspace (no SQ-INF/manifest.json of kind workspace)",
+                                        dir_here.filename().string()));
+                continue;
+            }
+            const JsonValue held_manifest = sq::data::parse_json(held->json).value;
+            if (!detail::holds_of(held_manifest).empty()) {
+                problem(at, "holds workspaces of its own, which are not shown: held workspaces are one level deep");
+            }
+            const std::int64_t when = detail::modified_seconds(at / "SQ-INF" / "manifest.json");
+            JsonValue card = detail::card(at, "exploded", held_manifest, when);
+            if (JsonValue::Object* fields = card.object_if()) fields->emplace("inside", JsonValue(dir_here.string()));
+            cards.push_back(std::move(card));
+        }
+        return cards;
+    };
     const auto look_at = [&](const std::filesystem::path& dir_here) {
         if (const auto manifest = detail::workspace_manifest(dir_here)) {
             const std::int64_t when = detail::modified_seconds(dir_here / "SQ-INF" / "manifest.json");
-            found.push_back({when, detail::card(dir_here, "exploded", sq::data::parse_json(manifest->json).value, when)});
+            const JsonValue parsed = sq::data::parse_json(manifest->json).value;
+            found.push_back({when, detail::card(dir_here, "exploded", parsed, when), held_cards(dir_here, parsed)});
             return true;
         }
         return false;
@@ -120,13 +154,20 @@ inline Answer find(const std::filesystem::path& dir) {
             }
             if (archive->manifest().kind != "workspace") continue;  // a template, a kit, a package: not a workspace
             const std::int64_t when = detail::modified_seconds(entry.path());
-            found.push_back({when, detail::card(entry.path(), "compressed",
-                                                sq::data::parse_json(archive->manifest().json).value, when)});
+            found.push_back({when,
+                             detail::card(entry.path(), "compressed",
+                                          sq::data::parse_json(archive->manifest().json).value, when),
+                             {}});
         }
     }
     std::ranges::stable_sort(found, [](const Found& a, const Found& b) { return a.modified > b.modified; });
+    // Each workspace, then what it holds: a reader that knows no "inside"
+    // still lists them all, and one that does nests them.
     JsonValue::Array cards;
-    for (Found& f : found) cards.push_back(std::move(f.card));
+    for (Found& f : found) {
+        cards.push_back(std::move(f.card));
+        for (JsonValue& held : f.held) cards.push_back(std::move(held));
+    }
     return JsonValue(JsonValue::Object{{"folder", JsonValue(root.string())},
                                        {"workspaces", JsonValue(std::move(cards))},
                                        {"problems", JsonValue(std::move(problems))}});

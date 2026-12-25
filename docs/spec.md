@@ -91,18 +91,42 @@ The nearest folder above the current one whose `SQ-INF/manifest.json` has
 `args.workspace`) says which instead. Paths in every answer are relative to
 the workspace, so an answer stays right on another machine.
 
+### 2.4 Workspaces a workspace holds (decided 2026-12-25)
+
+A workspace may hold others in its folder, such as sqgame's `player/`, an
+app built beside the engine. Each must be a workspace itself (its own
+`SQ-INF/manifest.json` of kind `workspace`), and the one holding it lists
+it, relative to itself:
+
+```json
+"consumers": {"square": {"holds": ["player"], "...": "..."}}
+```
+
+They are **listed, never searched for**, so tools know where to look and
+spend no time looking (Jesse, 2026-12-25: "inner workspaces must be listed
+in the outters manifest", "that way the tools know where to look and dont
+spend too much time looking"). They are **one level deep**: a held
+workspace's own `holds` is not followed, and `find` reports it. `find`
+lists each held workspace right after the one holding it, its card saying
+`inside` (the holder's path); `info` says what a workspace `holds` (each
+path, whether it is a workspace, its title) and what it is `inside`. A
+listed folder that is missing, not a workspace, absolute or outside the
+holder is reported in `find`'s `problems`. Everything else about a held
+workspace is its own: its roles, its build, `--workspace` or the nearest
+manifest above the current folder (§2.3).
+
 ## 3. Questions and changes (decided)
 
 | Command | Answers or does | Reads |
 | --- | --- | --- |
-| `info` | name, id, template, kits, packages, versions, framework version | the manifest |
+| `info` | name, id, template, kits, packages, versions, framework version; what it holds and what it is inside (§2.4) | the manifest, and the holder's |
 | `where` (`role`) | a role's path: app, android, assets, layouts, build, docs | `roles` |
 | `owner` (`path`) | a path's class and origin, and whether it changed since it was written | `files`, the file's sha256 |
 | `verify` | every generated or seeded path that changed, and what an update would overwrite | `files`, the tree |
 | `roles` | each role: its path, whether it is there, the files under it and each one's class (unlisted: `user`) | `roles`, `files`, the tree |
 | `pack` (`out`) | the workspace into a new `.sq` (beside it as ID-VERSION.sq by default): sqcart's exploded form, `build/` and the build role's folder left out, dot folders too (`.git/`, `.squared/`); no file held whole. Through sqdrive (`sq::drive::pack`), never sqcart directly | the tree, through sqdrive |
 | `explode` (`cartridge`, `into`) | a `.sq` of kind workspace written out as a folder, `into`/NAME (NAME: the id's last part), every byte verified; refuses another kind, and a folder that is there | the cartridge, through sqdrive |
-| `find` (`dir`) | the workspaces under a folder, exploded or `.sq`, newest first, as cards (path, form, id, title, version, template, modified); hidden folders, `build/` and a workspace's inside are not looked in, nor deeper than 4 | the folders, each `SQ-INF/manifest.json`; `.sq` files through sqcart |
+| `find` (`dir`) | the workspaces under a folder, exploded or `.sq`, newest first, as cards (path, form, id, title, version, template, modified); hidden folders, `build/` and a workspace's inside are not looked in, nor deeper than 4; the workspaces each one holds follow it, with `inside` (§2.4) | the folders, each `SQ-INF/manifest.json`; `.sq` files through sqcart |
 | `resources` | the templates, kits and packages that can be added, with versions | installed cartridges, through sqcart |
 | `show` (`id`) | one resource's manifest: description, version, dependencies, files | that cartridge, through sqcart |
 | `modules` (`squared`) | squared's modules: name, summary, kinds (terminal, screen); in a workspace, which it uses and which fit its kind | squared's `build/modules.json` (squared-core 1.6.0): `squared` (a version installed, or a folder), else the workspace's `squared/`, else the newest in `$PREFIX/share/squared` |
@@ -256,7 +280,8 @@ declared.
    file the workspace has as it was made is updated, one edited here is a
    conflict; sqpg's own record in the manifest is taken as it made it.
    Added to a terminal workspace, kit.termux leaves it as `sqpg new` with
-   it makes it. `update` still to come.)
+   it makes it. 0.9.0: the workspaces a workspace holds (§2.4), for find
+   and info. `update` still to come.)
 5. **Extract**: templates, then kits and packages. Gate: a template
    extracted from sqterm generates a new workspace that builds and runs.
 
