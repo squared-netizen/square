@@ -34,6 +34,8 @@ square use sq.data                   # use one: then `import sq.data;` (sq/build
 square use --remove sq.data          # and no longer
 square add kit.lua --plan            # what adding a kit would write (sqpg makes its files)
 square add kit.lua                   # and add it: one transaction, undone if interrupted
+square version                       # the version and stage, and Android's versionCode
+square version bump minor            # 0.1.0 to 0.2.0 (set 1.4.2, stage alpha)
 echo '{"sq": 1, "command": "where", "args": {"role": "app"}}' | square call
 ```
 

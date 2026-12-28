@@ -367,6 +367,40 @@ JSON
 [ ! -e "$rws/.squared/journal/t1.json" ] && [ ! -e "$rws/.squared/lock" ] || die "recover: journal or lock left"
 ok "add: an interrupted change undone by the next run, the journal and lock gone"
 
+# version: read, set, bumped, staged, in SQ-INF/manifest.json and nowhere else
+# (squared's docs/plans/versions.md); every other byte of the manifest kept.
+vws=$work/versioned
+mkdir -p "$vws/SQ-INF"
+cat > "$vws/SQ-INF/manifest.json" <<'JSON'
+{"format": "squared-cartridge", "format_version": 3, "kind": "workspace",
+ "id": "dev.me.versioned", "version": "0.1.0", "title": "versioned",
+ "consumers": {"square": {"made_from": {"template": "template.android.cpp@0.14.0"}}}}
+JSON
+before=$(cat "$vws/SQ-INF/manifest.json")
+"$square" --workspace "$vws" version | grep -q '^0.1.0 (no stage)$' || die "version: read"
+"$square" --workspace "$vws" --json version | grep -q '"version_code": 1000' || die "version: versionCode of 0.1.0"
+[ "$(cat "$vws/SQ-INF/manifest.json")" = "$before" ] || die "version: reading wrote"
+"$square" --workspace "$vws" version stage alpha | grep -q '^now 0.1.0 alpha$' || die "version: stage"
+grep -q '"version": "0.1.0", "stage": "alpha", "title"' "$vws/SQ-INF/manifest.json" || die "version: stage beside version"
+"$square" --workspace "$vws" version bump minor | grep -q '^now 0.2.0 alpha$' || die "version: bump minor"
+"$square" --workspace "$vws" version bump patch > /dev/null || die "version: bump patch"
+"$square" --workspace "$vws" version set 1.4.2 > /dev/null || die "version: set"
+"$square" --workspace "$vws" --json version | grep -q '"version_code": 1004002' || die "version: versionCode of 1.4.2"
+"$square" --workspace "$vws" version stage beta > /dev/null || die "version: stage again"
+expected=${before/'"version": "0.1.0"'/'"version": "1.4.2", "stage": "beta"'}
+[ "$(cat "$vws/SQ-INF/manifest.json")" = "$expected" ] || die "version: the manifest changed beyond version and stage"
+"$square" --workspace "$vws" info | head -1 | grep -q '1.4.2 beta$' || die "version: info shows the stage"
+if "$square" --workspace "$vws" version stage gold 2> "$work/err"; then die "version: an unknown stage taken"; fi
+grep -q 'not a stage' "$work/err" || die "version: the unknown stage's message"
+if "$square" --workspace "$vws" version set 1.2 2> "$work/err"; then die "version: 1.2 taken"; fi
+if "$square" --workspace "$vws" version set 1.1000.0 2> "$work/err"; then die "version: MINOR 1000 taken"; fi
+if "$square" --workspace "$vws" version bump huge 2> "$work/err"; then die "version: bump huge taken"; fi
+[ "$(cat "$vws/SQ-INF/manifest.json")" = "$expected" ] || die "version: a refused change wrote"
+[ ! -e "$vws/SQ-INF/manifest.json.new" ] || die "version: the temporary file left"
+echo '{"sq": 1, "command": "version", "args": {"workspace": "'"$vws"'", "bump": "major"}}' | "$square" call |
+    grep -q '"version":"2.0.0"' || die "version: call"
+ok "version: read, stage, bump, set; the manifest's other bytes kept; bad versions and stages refused"
+
 # libsquare: the same calls in process (tests/test_libsquare.cpp), when built.
 if [ -n "${2:-}" ]; then
     "$2" "$ws" "$res" > "$work/lib.txt" || { cat "$work/lib.txt"; die "libsquare"; }

@@ -19,10 +19,11 @@ import square.survey;
 import square.cartridge;
 import square.modules;
 import square.change;
+import square.version;
 
 export namespace square {
 
-inline constexpr std::string_view tool_version = "0.9.0";
+inline constexpr std::string_view tool_version = "0.10.0";
 
 /// What square answers: its commands and their arguments.
 inline JsonValue describe() {
@@ -51,6 +52,9 @@ inline JsonValue describe() {
                          command("add", "{id, plan?, on_conflict?, sqpg?, workspace?}",
                                  "a kit or package added (§6): sqpg makes it, its files are planned, then moved in as one "
                                  "transaction; plan: true only plans; on_conflict: mine, theirs or beside (.new)"),
+                         command("version", "{set?, bump?, stage?, workspace?}",
+                                 "the version and stage (SQ-INF/manifest.json) and Android's versionCode; set: 1.4.2, "
+                                 "bump: major, minor or patch, stage: prototype, pre-alpha, alpha, beta or release"),
                          command("describe", "{}", "this"),
                      })},
     });
@@ -156,6 +160,11 @@ inline Answer run(std::string_view command, const JsonValue* args, const std::fi
         const bool removing = remove != nullptr && remove->boolean_if() != nullptr && *remove->boolean_if();
         return use(*ws, names, removing, detail::arg(args, "squared"), from);
     }
+    if (command == "version") {
+        return version(*ws, VersionChange{.set = detail::arg(args, "set"),
+                                          .bump = detail::arg(args, "bump"),
+                                          .stage = detail::arg(args, "stage")});
+    }
     if (command == "info") return info(*ws);
     if (command == "verify") return verify(*ws);
     if (command == "roles") return roles(*ws);
@@ -176,7 +185,7 @@ inline Answer run(std::string_view command, const JsonValue* args, const std::fi
         return owner(*ws, *path, from);
     }
     JsonValue::Array known;
-    for (const char* name : {"info", "where", "owner", "verify", "roles", "find", "pack", "explode", "resources", "show", "modules", "use", "add", "describe"}) {
+    for (const char* name : {"info", "where", "owner", "verify", "roles", "find", "pack", "explode", "resources", "show", "modules", "use", "add", "version", "describe"}) {
         known.emplace_back(name);
     }
     return std::unexpected(Failure{"request.command.unknown", std::format("square answers no command {}", command),
