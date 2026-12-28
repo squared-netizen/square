@@ -131,6 +131,7 @@ manifest above the current folder (§2.3).
 | `show` (`id`) | one resource's manifest: description, version, dependencies, files | that cartridge, through sqcart |
 | `modules` (`squared`) | squared's modules: name, summary, kinds (terminal, screen); in a workspace, which it uses and which fit its kind | squared's `build/modules.json` (squared-core 1.6.0): `squared` (a version installed, or a folder), else the workspace's `squared/`, else the newest in `$PREFIX/share/squared` |
 | `use` (`names`, `remove`, `squared`) | the workspace uses these modules too (or no longer): `sq/build/uses.lua`, rewritten. An unknown module, or a screen's in a terminal program, is refused (§4) | as `modules`; `sq/build/uses.lua` |
+| `version` (`set`, `bump`, `stage`) | the workspace's version and stage, and Android's versionCode (MAJOR * 1000000 + MINOR * 1000 + PATCH); `set` a version (1.4.2), `bump` major, minor or patch, `stage` prototype, pre-alpha, alpha, beta or release, written into the manifest in place, every other byte kept (squared's docs/plans/versions.md). The build reads them from there into the app's launch lines, its Console's `version` and the APK's manifest. `square --version` is square's own | the manifest; it writes the manifest |
 | `explain` (`shim`) | a dex shim's description, bytecode, spec references, its Java equivalent | dexgen's description file |
 | `add` (`id`) | adds a kit or a package (§6) | as §6 |
 | `update` (`id`) | moves the template, a kit or a package to a newer version (§6) | as §6 |
@@ -281,7 +282,8 @@ declared.
    conflict; sqpg's own record in the manifest is taken as it made it.
    Added to a terminal workspace, kit.termux leaves it as `sqpg new` with
    it makes it. 0.9.0: the workspaces a workspace holds (§2.4), for find
-   and info. `update` still to come.)
+   and info. 0.10.0: `version`, the workspace's version and stage. `update`
+   still to come.)
 5. **Extract**: templates, then kits and packages. Gate: a template
    extracted from sqterm generates a new workspace that builds and runs.
 

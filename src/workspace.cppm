@@ -196,6 +196,7 @@ inline Answer info(const Workspace& ws) {
         {"id", JsonValue(detail::text_of(ws.manifest.find("id")))},
         {"title", JsonValue(detail::text_of(ws.manifest.find("title")))},
         {"version", JsonValue(detail::text_of(ws.manifest.find("version")))},
+        {"stage", ws.manifest.find("stage") != nullptr ? *ws.manifest.find("stage") : JsonValue(nullptr)},
         {"made_from", made_from != nullptr ? *made_from : JsonValue(JsonValue::Object{})},
         {"roles", roles != nullptr ? *roles : JsonValue(JsonValue::Object{})},
         {"files", JsonValue(static_cast<std::int64_t>(files != nullptr ? files->size() : 0))},

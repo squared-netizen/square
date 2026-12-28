@@ -21,6 +21,10 @@
 //                                     changes, as sqpg makes them
 //     [--mine|--theirs|--beside]      a path it has already with other bytes: kept, replaced,
 //                                     or theirs written beside as .new (else refused)
+//   square version                    the version, the stage, and Android's versionCode
+//   square version set 1.4.2          a version of its own
+//   square version bump PART          major, minor or patch up one
+//   square version stage STAGE        prototype, pre-alpha, alpha, beta or release
 //   square call < REQUEST.json        one request, one response (the SDK's protocol)
 //   square describe                   what it answers
 //
@@ -53,6 +57,7 @@ int usage(std::FILE* out = stderr, int status = 2) {
                  "       square [--workspace DIR] [--squared V|DIR] [--json] modules\n"
                  "       square [--workspace DIR] [--squared V|DIR] [--json] use [--remove] MODULE...\n"
                  "       square [--workspace DIR] [--json] add ID [--plan] [--mine|--theirs|--beside]\n"
+                 "       square [--workspace DIR] [--json] version [set VERSION | bump PART | stage STAGE]\n"
                  "       square call < REQUEST.json\n"
                  "       square describe\n"
                  "       square --help | --version");
@@ -79,8 +84,22 @@ void say(std::string_view command, const sq::data::JsonValue& r) {
         const std::string origin = text(r.find("origin"));
         std::println("{}  {}{}{}", text(r.find("path")), text(r.find("class")),
                      origin.empty() ? "" : "  from " + origin, was_changed ? "  (changed since written)" : "");
+    } else if (command == "version") {
+        const sq::data::JsonValue* stage = r.find("stage");
+        const sq::data::JsonValue* code = r.find("version_code");
+        const auto* n = code != nullptr ? code->signed_integer_if() : nullptr;
+        const auto* u = code != nullptr ? code->unsigned_integer_if() : nullptr;
+        const long long number = n != nullptr ? static_cast<long long>(*n) : u != nullptr ? static_cast<long long>(*u) : 0;
+        const sq::data::JsonValue* changed = r.find("changed");
+        const bool now = changed != nullptr && changed->boolean_if() != nullptr && *changed->boolean_if();
+        std::println("{}{} {}", now ? "now " : "", text(r.find("version")),
+                     stage != nullptr && stage->string_if() != nullptr ? *stage->string_if() : "(no stage)");
+        std::println("  Android versionCode {}; the build adds the commit to versionName", number);
     } else if (command == "info") {
-        std::println("{}  {} {}", text(r.find("title")), text(r.find("id")), text(r.find("version")));
+        std::println("{}  {} {}{}", text(r.find("title")), text(r.find("id")), text(r.find("version")),
+                     r.find("stage") != nullptr && r.find("stage")->string_if() != nullptr
+                         ? " " + *r.find("stage")->string_if()
+                         : std::string());
         if (const sq::data::JsonValue* made = r.find("made_from")) {
             std::println("  template   {}", text(made->find("template")));
             for (const char* list : {"kits", "packages"}) {
@@ -261,7 +280,8 @@ int main(int argc, char** argv) {
     std::vector<std::string_view> words;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (args[i] == "--help" || args[i] == "-h" || args[i] == "help") return usage(stdout, 0);
-        if (args[i] == "--version" || args[i] == "version") {
+        // square's own version; `square version` is the workspace's (square.version).
+        if (args[i] == "--version") {
             std::println("square {}", square::tool_version);
             return 0;
         }
@@ -327,6 +347,12 @@ int main(int argc, char** argv) {
         request_args.emplace("id", sq::data::JsonValue(words[1]));
         if (plan) request_args.emplace("plan", sq::data::JsonValue(true));
         if (on_conflict) request_args.emplace("on_conflict", sq::data::JsonValue(*on_conflict));
+    } else if (command == "version") {
+        if (words.size() == 3 && (words[1] == "set" || words[1] == "bump" || words[1] == "stage")) {
+            request_args.emplace(std::string(words[1]), sq::data::JsonValue(words[2]));
+        } else if (words.size() != 1) {
+            return usage();
+        }
     } else if (command == "resources" || command == "find") {
         if (words.size() > 2) return usage();
         if (words.size() == 2) request_args.emplace(command == "find" ? "dir" : "kind", sq::data::JsonValue(words[1]));
